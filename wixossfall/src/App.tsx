@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import './App.css'
 import { cardSearchService } from './application/cardSearchService'
 import { routeStateService } from './application/routeStateService'
@@ -7,55 +7,171 @@ import { cardImageResolver } from './infrastructure/imageResolver'
 import { CardRepository } from './infrastructure/cardRepository'
 import { Tooltip } from './presentation/components/Tooltip'
 
+// ---------------------------------------------------------------------------
+// Routing
+// ---------------------------------------------------------------------------
+
 type Route =
   | { kind: 'home' }
   | { kind: 'card'; slug: string }
 
-const PAGE_SIZE = 24
-
 function parseRoute(pathname: string): Route {
-  const match = pathname.match(/^\/card\/([^/]+)\/?$/)
-  if (match) {
-    return { kind: 'card', slug: decodeURIComponent(match[1]) }
-  }
+  const m = pathname.match(/^\/card\/([^/]+)\/?$/)
+  if (m) return { kind: 'card', slug: decodeURIComponent(m[1]) }
   return { kind: 'home' }
 }
 
-function applyStructuredFilters(cards: Card[], state: SearchState): Card[] {
-  return cards.filter((card) => {
-    if (state.type !== 'all' && !card.maintype.toLowerCase().includes(state.type.toLowerCase())) {
-      return false
-    }
+// ---------------------------------------------------------------------------
+// Constants
+// ---------------------------------------------------------------------------
 
-    if (state.color !== 'all' && !card.colors.includes(state.color)) {
-      return false
-    }
+const PAGE_SIZE = 16
 
-    if (state.format !== 'all' && !card.formats.includes(state.format)) {
-      return false
-    }
+// ---------------------------------------------------------------------------
+// Help modal
+// ---------------------------------------------------------------------------
 
-    return true
-  })
+function HelpModal({ onClose }: { onClose: () => void }) {
+  return (
+    <div className="help-overlay" onClick={onClose}>
+      <div className="help-modal" onClick={(e) => e.stopPropagation()}>
+        <h2>Search Syntax</h2>
+        <p style={{ marginBottom: '1rem', color: 'var(--text)' }}>
+          Enter keywords or structured filters. Separate with spaces (AND logic).
+          Use <code>OR</code> between groups.
+        </p>
+        <table>
+          <thead>
+            <tr>
+              <th>Filter</th>
+              <th>Example</th>
+              <th>Description</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td><code>t:</code></td><td><code>t:lrig</code></td><td>Card type: lrig, signi, spell, piece, key, arts, resona, assist</td></tr>
+            <tr><td><code>lt:</code></td><td><code>lt:tama</code></td><td>LRIG type name (Tama, Umr, Iona, etc.)</td></tr>
+            <tr><td><code>class:</code></td><td><code>class:"war spirit"</code></td><td>SIGNI/RESONA class (War Spirit, Nature Spirit, etc.)</td></tr>
+            <tr><td><code>color:</code></td><td><code>color:W</code></td><td>Color: W (white), U (blue), B (black), R (red), G (green), C (colorless)</td></tr>
+            <tr><td><code>set:</code></td><td><code>set:WD01</code></td><td>Set code (partial match)</td></tr>
+            <tr><td><code>format:</code></td><td><code>format:key</code></td><td>Legal format: allstar, key, diva</td></tr>
+            <tr><td><code>o:</code></td><td><code>o:charge</code></td><td>Card text / oracle text (partial match)</td></tr>
+            <tr><td><code>name:</code></td><td><code>name:tama</code></td><td>Card name (partial match)</td></tr>
+            <tr><td><code>lb:</code></td><td><code>lb:yes</code></td><td>Has Life Burst (yes/no)</td></tr>
+          </tbody>
+        </table>
+        <p style={{ marginTop: '1rem', color: 'var(--text)' }}>
+          Prefix with <code>-</code> to negate: <code>-t:lrig</code><br />
+          Use <code>OR</code> keyword: <code>t:lrig OR t:signi</code><br />
+          Phrases in quotes: <code>class:"war spirit"</code>
+        </p>
+        <button type="button" className="btn btn--accent close-btn" onClick={onClose}>
+          Close
+        </button>
+      </div>
+    </div>
+  )
 }
 
-function sortCards(cards: Card[], sort: SearchState['sort']): Card[] {
-  const sorted = [...cards]
-  sorted.sort((a, b) => {
-    switch (sort) {
-      case 'name-desc':
-        return b.name.localeCompare(a.name)
-      case 'set-asc':
-        return a.setCode.localeCompare(b.setCode) || a.cardCode.localeCompare(b.cardCode)
-      case 'set-desc':
-        return b.setCode.localeCompare(a.setCode) || b.cardCode.localeCompare(a.cardCode)
-      case 'name-asc':
-      default:
-        return a.name.localeCompare(b.name)
-    }
-  })
-  return sorted
+// ---------------------------------------------------------------------------
+// Site Header
+// ---------------------------------------------------------------------------
+
+function SiteHeader({
+  totalCards,
+  onHelp,
+}: {
+  totalCards: number
+  onHelp: () => void
+}) {
+  return (
+    <>
+      <header className="site-header">
+        <div className="site-header__logo">
+          <span className="site-header__title">
+            WIXOSS <span>Fall</span>
+          </span>
+          <span className="site-header__subtitle">Card Database</span>
+        </div>
+        <div className="site-header__actions">
+          <button type="button" className="btn" onClick={onHelp}>
+            Help
+          </button>
+          {totalCards > 0 && (
+            <span className="site-header__count">
+              {totalCards.toLocaleString()} cards
+            </span>
+          )}
+        </div>
+      </header>
+      <div className="site-divider" />
+    </>
+  )
 }
+
+// ---------------------------------------------------------------------------
+// Card detail page
+// ---------------------------------------------------------------------------
+
+function CardDetailPage({
+  card,
+  onBack,
+}: {
+  card: Card
+  onBack: () => void
+}) {
+  return (
+    <section className="card-detail-page">
+      <a
+        className="back-link"
+        href="/"
+        onClick={(e) => {
+          e.preventDefault()
+          onBack()
+        }}
+      >
+        ← Back to search
+      </a>
+      <div className="card-detail">
+        <img
+          className="card-detail__img"
+          src={cardImageResolver.resolve(card)}
+          alt={card.name}
+          loading="lazy"
+        />
+        <div className="card-detail__meta">
+          <div className="card-detail__name">{card.name}</div>
+          <p className="card-detail__field"><strong>Card code:</strong> {card.cardCode}</p>
+          <p className="card-detail__field"><strong>Set:</strong> {card.setCode}</p>
+          <p className="card-detail__field">
+            <strong>Type:</strong>{' '}
+            {card.maintype}
+            {card.subtype ? ` — ${card.subtype}` : ''}
+          </p>
+          {card.lrigType && (
+            <p className="card-detail__field"><strong>LRIG type:</strong> {card.lrigType}</p>
+          )}
+          {card.signiClass && (
+            <p className="card-detail__field"><strong>Class:</strong> {card.signiClass}</p>
+          )}
+          <p className="card-detail__field">
+            <strong>Colors:</strong> {card.colors.join(', ') || 'None'}
+          </p>
+          <p className="card-detail__field">
+            <strong>Formats:</strong> {card.formats.join(', ') || 'Unknown'}
+          </p>
+          {card.text && (
+            <div className="card-detail__text">{card.text}</div>
+          )}
+        </div>
+      </div>
+    </section>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Main App
+// ---------------------------------------------------------------------------
 
 function App() {
   const [cards, setCards] = useState<Card[]>([])
@@ -65,264 +181,238 @@ function App() {
   const [searchState, setSearchState] = useState<SearchState>(() =>
     routeStateService.parseSearchState(window.location.search),
   )
+  const [inputValue, setInputValue] = useState<string>(() =>
+    routeStateService.parseSearchState(window.location.search).q,
+  )
   const [hover, setHover] = useState<{ card: Card; x: number; y: number } | null>(null)
+  const [showHelp, setShowHelp] = useState(false)
 
+  const inputRef = useRef<HTMLInputElement>(null)
+
+  // Load cards once
   useEffect(() => {
     let active = true
     CardRepository.loadAll()
-      .then((loaded) => {
-        if (!active) return
-        setCards(loaded)
-      })
-      .catch((loadError) => {
-        if (!active) return
-        setError(loadError instanceof Error ? loadError.message : 'Unknown load error')
-      })
-      .finally(() => {
-        if (!active) return
-        setLoading(false)
-      })
-
-    return () => {
-      active = false
-    }
+      .then((loaded) => { if (active) setCards(loaded) })
+      .catch((err) => { if (active) setError(err instanceof Error ? err.message : String(err)) })
+      .finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
   }, [])
 
+  // Listen for browser back/forward
   useEffect(() => {
-    const onPopState = () => {
+    const onPop = () => {
+      const newState = routeStateService.parseSearchState(window.location.search)
       setRoute(parseRoute(window.location.pathname))
-      setSearchState(routeStateService.parseSearchState(window.location.search))
+      setSearchState(newState)
+      setInputValue(newState.q)
     }
-
-    window.addEventListener('popstate', onPopState)
-    return () => window.removeEventListener('popstate', onPopState)
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
   }, [])
 
-  const filteredCards = useMemo(() => {
-    const textSearched = cardSearchService.search(cards, searchState.q)
-    const structurallyFiltered = applyStructuredFilters(textSearched, searchState)
-    return sortCards(structurallyFiltered, searchState.sort)
-  }, [cards, searchState])
+  // Search results
+  const filteredCards = useMemo(
+    () => cardSearchService.search(cards, searchState.q),
+    [cards, searchState.q],
+  )
 
   const pageCount = Math.max(1, Math.ceil(filteredCards.length / PAGE_SIZE))
   const currentPage = Math.min(searchState.page, pageCount)
   const pageCards = filteredCards.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE)
-  const normalizedSearchState = useMemo(
+
+  const normalizedState = useMemo(
     () => ({ ...searchState, page: currentPage }),
-    [currentPage, searchState],
+    [searchState, currentPage],
   )
 
+  // Sync state to URL
   useEffect(() => {
-    if (route.kind !== 'home') {
-      return
-    }
-    const params = routeStateService.toSearchParams(normalizedSearchState)
+    if (route.kind !== 'home') return
+    const params = routeStateService.toSearchParams(normalizedState)
     const query = params.toString()
-    const targetUrl = query ? `/?${query}` : '/'
-    const currentUrl = `${window.location.pathname}${window.location.search}`
-    if (currentUrl !== targetUrl) {
-      window.history.replaceState({}, '', targetUrl)
-    }
-  }, [normalizedSearchState, route.kind])
+    const target = query ? `/?${query}` : '/'
+    const current = `${window.location.pathname}${window.location.search}`
+    if (current !== target) window.history.replaceState({}, '', target)
+  }, [normalizedState, route.kind])
 
+  // Card lookup by slug
   const cardBySlug = useMemo(() => {
-    const map = new Map<string, Card>()
-    for (const card of cards) map.set(card.slug, card)
-    return map
+    const m = new Map<string, Card>()
+    for (const c of cards) m.set(c.slug, c)
+    return m
   }, [cards])
-
-  const currentCard = route.kind === 'card' ? cardBySlug.get(route.slug) : undefined
-
-  const uniqueTypes = useMemo(
-    () => Array.from(new Set(cards.map((card) => card.maintype).filter(Boolean))).sort(),
-    [cards],
-  )
-  const uniqueColors = useMemo(
-    () => Array.from(new Set(cards.flatMap((card) => card.colors).filter(Boolean))).sort(),
-    [cards],
-  )
-  const uniqueFormats = useMemo(
-    () => Array.from(new Set(cards.flatMap((card) => card.formats).filter(Boolean))).sort(),
-    [cards],
-  )
 
   const navigate = (to: string) => {
     window.history.pushState({}, '', to)
-    setRoute(parseRoute(window.location.pathname))
-    setSearchState(routeStateService.parseSearchState(window.location.search))
+    const newRoute = parseRoute(window.location.pathname)
+    const newState = routeStateService.parseSearchState(window.location.search)
+    setRoute(newRoute)
+    setSearchState(newState)
+    setInputValue(newState.q)
   }
 
+  const commitSearch = (q: string) => {
+    setSearchState({ q, page: 1 })
+  }
+
+  const resetSearch = () => {
+    setInputValue('')
+    setSearchState({ q: '', page: 1 })
+    inputRef.current?.focus()
+  }
+
+  // Loading / error screens
   if (loading) {
-    return <main className="app-shell">Loading cards…</main>
-  }
-
-  if (error) {
-    return <main className="app-shell">Failed to load cards: {error}</main>
-  }
-
-  if (route.kind === 'card') {
-    if (!currentCard) {
-      return (
-        <main className="app-shell card-detail-page">
-          <p>Card not found.</p>
-          <a href="/" onClick={(event) => { event.preventDefault(); navigate('/') }}>
-            Back to search
-          </a>
-        </main>
-      )
-    }
-
     return (
-      <main className="app-shell card-detail-page">
-        <a
-          className="back-link"
-          href={`/${window.location.search || ''}`}
-          onClick={(event) => {
-            event.preventDefault()
-            navigate(`/${window.location.search || ''}`)
-          }}
-        >
-          ← Back to search
-        </a>
-        <section className="card-detail">
-          <img src={cardImageResolver.resolve(currentCard)} alt={currentCard.name} loading="lazy" />
-          <div>
-            <h1>{currentCard.name}</h1>
-            <p><strong>Card code:</strong> {currentCard.cardCode}</p>
-            <p><strong>Set:</strong> {currentCard.setCode}</p>
-            <p><strong>Type:</strong> {currentCard.maintype}{currentCard.subtype ? ` / ${currentCard.subtype}` : ''}</p>
-            <p><strong>Colors:</strong> {currentCard.colors.join(', ') || 'None'}</p>
-            <p><strong>Formats:</strong> {currentCard.formats.join(', ') || 'Unknown'}</p>
-            <p className="card-text"><strong>Text:</strong> {currentCard.text || 'No text available.'}</p>
-          </div>
-        </section>
-      </main>
+      <>
+        <SiteHeader totalCards={0} onHelp={() => setShowHelp(true)} />
+        <div className="loading-screen">Loading cards…</div>
+      </>
     )
   }
 
-  return (
-    <main className="app-shell">
-      <header className="header">
-        <h1>WIXOSS Card Search</h1>
-        <p>Shareable card pages and persistent filters are enabled via URL routing.</p>
-      </header>
+  if (error) {
+    return (
+      <>
+        <SiteHeader totalCards={0} onHelp={() => setShowHelp(true)} />
+        <div className="loading-screen">Failed to load cards: {error}</div>
+      </>
+    )
+  }
 
-      <section className="controls">
-        <label>
-          Search
-          <input
-            type="text"
-            value={searchState.q}
-            onChange={(event) => setSearchState((prev) => ({ ...prev, q: event.target.value, page: 1 }))}
-            placeholder="name, text, or filters like type:LRIG color:W"
-          />
-        </label>
-        <label>
-          Type
-          <select
-            value={searchState.type}
-            onChange={(event) => setSearchState((prev) => ({ ...prev, type: event.target.value, page: 1 }))}
-          >
-            <option value="all">All</option>
-            {uniqueTypes.map((type) => (
-              <option key={type} value={type}>{type}</option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Color
-          <select
-            value={searchState.color}
-            onChange={(event) => setSearchState((prev) => ({ ...prev, color: event.target.value, page: 1 }))}
-          >
-            <option value="all">All</option>
-            {uniqueColors.map((color) => (
-              <option key={color} value={color}>{color}</option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Format
-          <select
-            value={searchState.format}
-            onChange={(event) => setSearchState((prev) => ({ ...prev, format: event.target.value, page: 1 }))}
-          >
-            <option value="all">All</option>
-            {uniqueFormats.map((format) => (
-              <option key={format} value={format}>{format}</option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Sort
-          <select
-            value={searchState.sort}
-            onChange={(event) =>
-              setSearchState((prev) => ({ ...prev, sort: event.target.value as SearchState['sort'], page: 1 }))
+  // Card detail view
+  if (route.kind === 'card') {
+    const currentCard = cardBySlug.get(route.slug)
+    if (!currentCard) {
+      return (
+        <>
+          <SiteHeader totalCards={cards.length} onHelp={() => setShowHelp(true)} />
+          <section className="card-detail-page">
+            <p style={{ color: 'var(--text)' }}>Card not found.</p>
+            <a className="back-link" href="/" onClick={(e) => { e.preventDefault(); navigate('/') }}>
+              ← Back to search
+            </a>
+          </section>
+          {showHelp && <HelpModal onClose={() => setShowHelp(false)} />}
+        </>
+      )
+    }
+    return (
+      <>
+        <SiteHeader totalCards={cards.length} onHelp={() => setShowHelp(true)} />
+        <CardDetailPage
+          card={currentCard}
+          onBack={() => navigate(`/${window.location.search}`)}
+        />
+        {showHelp && <HelpModal onClose={() => setShowHelp(false)} />}
+      </>
+    )
+  }
+
+  // Home / search view
+  return (
+    <>
+      <SiteHeader totalCards={cards.length} onHelp={() => setShowHelp(true)} />
+
+      <main className="main-content">
+        {/* Search bar */}
+        <div className="search-area">
+          <div className="search-form">
+            <input
+              ref={inputRef}
+              className="search-input"
+              type="text"
+              value={inputValue}
+              onChange={(e) => {
+                setInputValue(e.target.value)
+                commitSearch(e.target.value)
+              }}
+              placeholder="Search cards… (e.g. t:lrig lt:tama)"
+              aria-label="Search cards"
+            />
+            <button type="button" className="btn" onClick={resetSearch}>
+              Reset
+            </button>
+          </div>
+        </div>
+
+        {/* Results info */}
+        <p className="results-summary">
+          {filteredCards.length.toLocaleString()} result{filteredCards.length !== 1 ? 's' : ''}
+          {searchState.q && ` for "${searchState.q}"`}
+        </p>
+
+        {/* Card grid */}
+        <section className="card-grid" aria-label="Card results">
+          {pageCards.map((card) => {
+            const imgSrc = cardImageResolver.resolve(card)
+            const href = `/card/${encodeURIComponent(card.slug)}`
+            return (
+              <a
+                key={card.id}
+                className="card-tile"
+                href={href}
+                title={card.name}
+                onClick={(e) => {
+                  e.preventDefault()
+                  navigate(href)
+                }}
+                onMouseEnter={(e) =>
+                  setHover({ card, x: e.clientX, y: e.clientY })
+                }
+                onMouseMove={(e) =>
+                  setHover((prev) => prev ? { ...prev, x: e.clientX, y: e.clientY } : prev)
+                }
+                onMouseLeave={() => setHover(null)}
+              >
+                <img
+                  className="card-tile__img"
+                  src={imgSrc}
+                  alt={card.name}
+                  loading="lazy"
+                />
+              </a>
+            )
+          })}
+        </section>
+
+        {/* Pagination */}
+        <nav className="pagination" aria-label="Pagination">
+          <button
+            type="button"
+            className="btn"
+            disabled={currentPage <= 1}
+            onClick={() =>
+              setSearchState((prev) => ({ ...prev, page: Math.max(1, prev.page - 1) }))
             }
           >
-            <option value="name-asc">Name (A-Z)</option>
-            <option value="name-desc">Name (Z-A)</option>
-            <option value="set-asc">Set (A-Z)</option>
-            <option value="set-desc">Set (Z-A)</option>
-          </select>
-        </label>
-      </section>
+            ← Previous
+          </button>
+          <span className="pagination__info">
+            Page {currentPage} of {pageCount}
+          </span>
+          <button
+            type="button"
+            className="btn btn--accent"
+            disabled={currentPage >= pageCount}
+            onClick={() =>
+              setSearchState((prev) => ({ ...prev, page: Math.min(pageCount, prev.page + 1) }))
+            }
+          >
+            Next →
+          </button>
+        </nav>
+      </main>
 
-      <section className="results-summary">
-        <p>
-          Showing {pageCards.length} of {filteredCards.length} matching cards.
-        </p>
-      </section>
+      {/* Hover tooltip */}
+      {hover && hover.card.text && (
+        <Tooltip text={hover.card.text} x={hover.x} y={hover.y} />
+      )}
 
-      <section className="card-grid">
-        {pageCards.map((card) => {
-          const cardUrl = `/card/${encodeURIComponent(card.slug)}${window.location.search}`
-          return (
-            <a
-              key={card.id}
-              className="card-tile"
-              href={cardUrl}
-              onClick={(event) => {
-                event.preventDefault()
-                navigate(cardUrl)
-              }}
-              onMouseEnter={(event) =>
-                setHover({ card, x: event.clientX, y: event.clientY })
-              }
-              onMouseMove={(event) =>
-                setHover((current) => (current ? { ...current, x: event.clientX, y: event.clientY } : current))
-              }
-              onMouseLeave={() => setHover(null)}
-            >
-              <img src={cardImageResolver.resolve(card)} alt={card.name} loading="lazy" />
-              <h2>{card.name}</h2>
-              <p>{card.cardCode} · {card.setCode}</p>
-            </a>
-          )
-        })}
-      </section>
-
-      <nav className="pagination" aria-label="Pagination">
-        <button
-          type="button"
-          disabled={currentPage <= 1}
-          onClick={() => setSearchState((prev) => ({ ...prev, page: Math.max(1, prev.page - 1) }))}
-        >
-          Previous
-        </button>
-        <span>Page {currentPage} of {pageCount}</span>
-        <button
-          type="button"
-          disabled={currentPage >= pageCount}
-          onClick={() => setSearchState((prev) => ({ ...prev, page: Math.min(pageCount, prev.page + 1) }))}
-        >
-          Next
-        </button>
-      </nav>
-
-      {hover ? <Tooltip text={hover.card.text} x={hover.x} y={hover.y} /> : null}
-    </main>
+      {/* Help modal */}
+      {showHelp && <HelpModal onClose={() => setShowHelp(false)} />}
+    </>
   )
 }
 

@@ -3,10 +3,16 @@ import type { Card } from '../domain/card'
 export type ImageSourceMode = 'external' | 'cloudflare'
 
 export class CardImageResolver {
+  private readonly mode: ImageSourceMode
+  private readonly cloudflareBaseUrl: string
+
   constructor(
-    private readonly mode: ImageSourceMode,
-    private readonly cloudflareBaseUrl: string,
-  ) {}
+    mode: ImageSourceMode,
+    cloudflareBaseUrl: string,
+  ) {
+    this.mode = mode
+    this.cloudflareBaseUrl = cloudflareBaseUrl
+  }
 
   resolve(card: Card): string {
     if (this.mode === 'cloudflare' && this.cloudflareBaseUrl && card.image.fileName) {

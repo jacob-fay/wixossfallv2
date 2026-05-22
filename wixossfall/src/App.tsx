@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import './App.css'
 import { cardSearchService } from './application/cardSearchService'
-import { DEFAULT_SEARCH_STATE, routeStateService } from './application/routeStateService'
+import { routeStateService } from './application/routeStateService'
 import type { Card, SearchState } from './domain/card'
 import { cardImageResolver } from './infrastructure/imageResolver'
 import { CardRepository } from './infrastructure/cardRepository'
@@ -98,19 +98,6 @@ function App() {
     return () => window.removeEventListener('popstate', onPopState)
   }, [])
 
-  useEffect(() => {
-    if (route.kind !== 'home') {
-      return
-    }
-    const params = routeStateService.toSearchParams(searchState)
-    const query = params.toString()
-    const targetUrl = query ? `/?${query}` : '/'
-    const currentUrl = `${window.location.pathname}${window.location.search}`
-    if (currentUrl !== targetUrl) {
-      window.history.replaceState({}, '', targetUrl)
-    }
-  }, [route.kind, searchState])
-
   const filteredCards = useMemo(() => {
     const textSearched = cardSearchService.search(cards, searchState.q)
     const structurallyFiltered = applyStructuredFilters(textSearched, searchState)
@@ -120,12 +107,23 @@ function App() {
   const pageCount = Math.max(1, Math.ceil(filteredCards.length / PAGE_SIZE))
   const currentPage = Math.min(searchState.page, pageCount)
   const pageCards = filteredCards.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE)
+  const normalizedSearchState = useMemo(
+    () => ({ ...searchState, page: currentPage }),
+    [currentPage, searchState],
+  )
 
   useEffect(() => {
-    if (searchState.page !== currentPage) {
-      setSearchState((prev) => ({ ...prev, page: currentPage }))
+    if (route.kind !== 'home') {
+      return
     }
-  }, [currentPage, searchState.page])
+    const params = routeStateService.toSearchParams(normalizedSearchState)
+    const query = params.toString()
+    const targetUrl = query ? `/?${query}` : '/'
+    const currentUrl = `${window.location.pathname}${window.location.search}`
+    if (currentUrl !== targetUrl) {
+      window.history.replaceState({}, '', targetUrl)
+    }
+  }, [normalizedSearchState, route.kind])
 
   const cardBySlug = useMemo(() => {
     const map = new Map<string, Card>()

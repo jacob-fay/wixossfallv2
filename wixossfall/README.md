@@ -1,73 +1,52 @@
-# React + TypeScript + Vite
+# WIXOSS Fall v2
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+React + TypeScript app for browsing WIXOSS cards with shareable card URLs and URL-persisted search filters.
 
-Currently, two official plugins are available:
+## Features
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+- Shareable card detail pages via `/card/:slug`
+- Search/filter/sort/pagination state persisted in URL query params
+- Main-page hover tooltip showing card text
+- Image source abstraction:
+  - default: external URL from card data
+  - optional: Cloudflare-hosted URL pattern via env config
+- Pre-generated frontend dataset from `Wixoss TCG.xml`
 
-## React Compiler
+## Scripts
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+- `npm run dev` - start local dev server
+- `npm run lint` - run ESLint
+- `npm run build` - typecheck + production build
 
-## Expanding the ESLint configuration
+## Card data generation
 
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
+`xmlToJson.py` converts `Wixoss TCG.xml` into `public/cards.json`.
 
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
+Run:
 
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
-
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+```bash
+python3 xmlToJson.py
 ```
 
-You can also install [eslint-plugin-react-x](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-dom) for React-specific lint rules:
+Generated card records include stable `id`, `slug`, search fields, and image metadata.
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
+## Image source configuration
 
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+Optional environment variables:
+
+- `VITE_IMAGE_SOURCE=external|cloudflare` (default: `external`)
+- `VITE_CLOUDFLARE_IMAGE_BASE=https://your-cloudflare-base-url`
+
+When `VITE_IMAGE_SOURCE=cloudflare`, image URLs are resolved as:
+
+`{VITE_CLOUDFLARE_IMAGE_BASE}/{image.fileName}`
+
+## Cloudflare Pages routing
+
+`public/_redirects` contains SPA fallback:
+
+```txt
+/* /index.html 200
 ```
+
+This enables direct refresh/navigation for routes like `/card/:slug`.

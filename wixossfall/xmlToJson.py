@@ -1,284 +1,172 @@
-from uu import Error
-import xml.etree
-import xml.etree.ElementTree
-import xml.parsers
-from card_models import *
+from __future__ import annotations
+
 import json
-import xml
-import jsonpickle
-class db:
-    __slots__ = ('allCards')
-    def __init__(self) -> None:
-        self.allCards = db.createallCards()
-    def costConverter(string:str) -> Cost:
-        if string is None:
-            return Cost(0,0,0,0,0,0)
-        elif (len(string) == 4 and string.find('-') != -1):
-            return Cost(int(string[0]),0,0,0,0,0)
-        try: 
-            cost = string.split('- ')[1]
-        except IndexError:
-            cost = string
-        black = cost.count('B')
-        blue = cost.count('U')
-        white = cost.count('W')
-        green = cost.count('G')
-        red = cost.count('R')
-        colorless = cost[0]
-        try:
-            colorless = int(colorless)
-            return Cost(colorless,white,black,green,red,blue)
-        except:
-            return Cost(0,white,black,green,red,blue)
-        
-            
-            
-        
-    def timeConverter(string:str) -> Timing:
-        match string:
-            case "Main Phase":
-                return Timing.main
-            case "Main Phase\r\nAttack Phase":
-                return Timing.main_attack
-            case "Attack Phase":
-                return Timing.attack
-            case "Main Phase\r\nSpell Cut-In":
-                return Timing.main_spell
-            case "Main Phase\nAttack Phase":
-                return Timing.main_attack
-            
-        raise Exception("Error reading play timing: "+repr(string))
-    def artsTimeConverter(string: str) -> Timing:
-        if string ==  'When a SIGNI on your field is about to be vanished Cut-In':
-            return Timing.other
-        if string.find('Main Phase') != -1: 
-            if string.find('Attack Phase') != -1:
-                if string.find('Spell Cut-In') != -1:
-                    return Timing.main_attack_spell
-                else:
-                    return Timing.main_attack
-            else:
-                if string.find('Spell Cut-In') != -1:
-                    return Timing.main_spell
-                return Timing.main
-        else:
-            if string.find('Attack Phase') != -1:
-                if string.find('Spell Cut-In') != -1:
-                    return Timing.attack_spell
-                else:
-                    return Timing.attack
-            else:
-                if string.find('Spell Cut-In') != -1:
-                    return Timing.spell
-                else:
-                    raise Exception("Error reading Art timing: "+repr(string))
-            
-    def colorConverter(string:str) -> list:
-        colorList:list = []
-        if string.__contains__('W'):
-            colorList.append(Color.white)
-        if string.__contains__('U'):
-            colorList.append(Color.blue)
-        if string.__contains__('C'):
-            colorList.append(Color.colorless)
-        if string.__contains__('B'):
-            colorList.append(Color.black)
-        if string.__contains__('R'):
-            colorList.append(Color.red)
-        if string.__contains__('G'):
-            colorList.append(Color.green)
-        return colorList
-    def limitConverter(string:str):
-        match string:
-            case '+ 1':
-                return 1
-    def cardParser(card:dict) -> Card:
-        int = 'none'
-        name = card["name"]
-        cardText = card.get("text") or ''
-        artist = 'none'
-        card_set = card["set"]
-        color = 'none'
-        image = card['image']
-        subtype = card.get('subtype') or ''
-        if not subtype and card.get('type'):
-            parts = card['type'].split('- ')
-            if len(parts) > 1:
-                subtype = '- '.join(parts[1:])
-        formats = set()
-        if card.get('format-allstar') == 'legal': formats.add('as')
-        if card.get('format-key') == 'legal': formats.add('key')
-        if card.get('format-diva') == 'legal': formats.add('diva')
-        return Card(int, card_set, name, color, CardType.piece, artist, cardText, image, subtype, formats)
-        
+import re
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+XML_PATH = ROOT / 'Wixoss TCG.xml'
+OUTPUT_PATH = ROOT / 'public' / 'cards.json'
 
 
-    def pieceParser(card:dict) -> Piece:
-        cardparsed = db.cardParser(card)
-        cardparsed:Card
-        cost = db.costConverter(card["manacost"])
-        try:
-            timing = db.timeConverter(card['text'].split('se Timing [')[1].split(']')[0])
-        except IndexError:
-            try:
-                timing = db.timeConverter(card['text'].split('se Timing: [')[1].split(']')[0])
-            except:
-                timing = Timing.main
-        result = Piece(cardparsed.id,cardparsed.set,cardparsed.name,cardparsed.color,CardType.piece,cardparsed.artist,cardparsed.textBox,cost,timing,cardparsed.image)
-        result.formats = cardparsed.formats
-        return result
-    def artParser(card:dict) -> Piece:
-        cardparsed = db.cardParser(card)
-        cardparsed:Card
-        cost = db.costConverter(card["manacost"])
-        try:
-            timing = db.artsTimeConverter(card['text'].split('se Timing [')[1].split(']')[0])
-        except IndexError:
-            try:
-                timing = db.artsTimeConverter(card['text'].split('se Timing: [')[1].split(']')[0])
-            except:
-                timing = Timing.main
-        result = Art(cardparsed.id,cardparsed.set,cardparsed.name,cardparsed.color,CardType.piece,cardparsed.artist,cardparsed.textBox,cost,timing,cost,timing,cardparsed.image)
-        result.formats = cardparsed.formats
-        return result
-    def ressonaParser(card:dict):
-        cardparsed = db.cardParser(card)
-        power = card["pt"]
-        level = int(card["cmc"])
-        lifeburst = None
-        clas = card['type'].split('- ')[1]
-        result = Ressona(cardparsed.id,cardparsed.set,cardparsed.name,cardparsed.color,CardType.ressona,cardparsed.artist,cardparsed.textBox,power,lifeburst,level,cardparsed.image,clas,cardparsed.subtype)
-        result.formats = cardparsed.formats
-        return result
-    def signiParser(card:dict):
-        cardparsed = db.cardParser(card)
-        power = card["pt"]
-        if "Power" in card["cmc"]:
-            print(card['cmc'])
-            level = 0
-        else:
-            level = int(card["cmc"])
-        burst:str = card['type']
-        if 'SIGNI|LB' in burst:
-            lifeburst = card['text'].split('[Life Burst]:')[0]
-            lifeburst = card['text'].split('[Life Burst]:')[1]
-        else:
-            lifeburst = None
-        clas = card['type'].split('- ')[1]
-        result = Signi(cardparsed.id,cardparsed.set,cardparsed.name,cardparsed.color,CardType.signi,cardparsed.artist,cardparsed.textBox,power,lifeburst,level,cardparsed.image,clas,cardparsed.subtype)
-        result.formats = cardparsed.formats
-        return result
-    def assistParser(card:dict):
-        cardparsed = db.cardParser(card)
-        if "manacost" in card:
-            if "-" in card["manacost"]:
-                cost = db.costConverter(card["manacost"].split("-")[1])
-            else:
-                raise Error("invalid")
-        else:
-            cost = db.costConverter(card["cost"])
-        timing = db.timeConverter(card["guard_coin_timing"])
-        limit = db.limitConverter(card['limits'])
-        level = int(card['level'])
-        result = Assist(cardparsed.id,cardparsed.set,cardparsed.name,cardparsed.color,CardType.assist,cardparsed.artist,cardparsed.textBox,limit,level,cost,timing,cardparsed.image)
-        result.formats = cardparsed.formats
-        return result
-    def lrigParser(card:dict):
-        cardparsed = db.cardParser(card)
-        cost = db.costConverter(card["manacost"])
-        limit = db.limitConverter(card['loyalty'])
-        level = int(card['cmc'])
-        result = Lrig(cardparsed.id,cardparsed.set,cardparsed.name,cardparsed.color,CardType.lrig,cardparsed.artist,cardparsed.textBox,limit,level,cost,cardparsed.image)
-        result.formats = cardparsed.formats
-        return result
-    def spellParser(card:dict,lifeburst=False):
-        cardparsed = db.cardParser(card)
-        cost = db.costConverter(card["manacost"])
-        if (lifeburst):
-            lifeburst = card['text'].split('[Life Burst]:')[1]
-        else:
-            lifeburst = None
-        result = Spell(cardparsed.id,cardparsed.set,cardparsed.name,cardparsed.color,CardType.spell,cardparsed.artist,cardparsed.textBox,cost,cardparsed.image,cardparsed.subtype,lifeburst)
-        result.formats = cardparsed.formats
-        return result
-    def keyParser(card:dict) -> Key:
-        cardparsed = db.cardParser(card)
-        cardparsed:Card
-        cost = db.costConverter(card["manacost"])
-        try:
-            timing = db.timeConverter(card['text'].split('se Timing [')[1].split(']')[0])
-        except IndexError:
-            try:
-                timing = db.timeConverter(card['text'].split('se Timing: [')[1].split(']')[0])
-            except:
-                timing = Timing.main
-        result = Key(cardparsed.id,cardparsed.set,cardparsed.name,cardparsed.color,CardType.key,cardparsed.artist,cardparsed.textBox,None,None,cost,timing,cardparsed.image)
-        result.formats = cardparsed.formats
-        return result
+def slugify(value: str) -> str:
+    slug = re.sub(r'[^a-z0-9]+', '-', value.lower()).strip('-')
+    return slug or 'card'
 
 
+def parse_colors(colors: str | None) -> list[str]:
+    if not colors:
+        return []
+    return [code for code in ('W', 'U', 'B', 'R', 'G', 'C') if code in colors]
 
 
+def parse_formats(prop: dict[str, str]) -> list[str]:
+    formats: list[str] = []
+    for key in ('format-allstar', 'format-key', 'format-diva'):
+        if prop.get(key) == 'legal':
+            formats.append(key.replace('format-', ''))
+    return formats
 
-    def createallCards() -> list:
-        
-        allCards = list() 
-        tree = xml.etree.ElementTree.parse('Wixoss TCG.xml')
-        
-        for card in tree.getroot().find('cards').findall('card'):
-            tag_to_val = dict()
-            for tag in card.find('prop'):
-                    tag_to_val[tag.tag] =  tag.text
-            for tag in card:
-                
-              
-                tag_to_val[tag.tag] =  tag.text
-                
-               
-            
-                
-            try:
-                maintype = tag_to_val['maintype']
-            except KeyError:
-                print(f"Skipping card with missing maintype: {tag_to_val.get('name', 'UNKNOWN')}")
-                continue
-            maintype_norm = maintype.strip().upper()
-            image_urls = [set_elem.attrib['picURL'] for set_elem in card.findall("set") if 'picURL' in set_elem.attrib]
-            for pic in image_urls:
-                tag_to_val['image'] = pic.split('/')[-1]
-                # Robust type matching
-                if maintype_norm == "PIECE":
-                    allCards.append(db.pieceParser(tag_to_val))
-                elif maintype_norm == "LRIG|ASSIST":
-                    allCards.append(db.assistParser(tag_to_val))
-                elif maintype_norm == "SPELL":
-                    allCards.append(db.spellParser(tag_to_val))
-                elif maintype_norm == "SPELL|LB":
-                    allCards.append(db.spellParser(tag_to_val,True))
-                elif maintype_norm == "SIGNI":
-                    allCards.append(db.signiParser(tag_to_val))
-                elif maintype_norm == "SIGNI|LB":
-                    allCards.append(db.signiParser(tag_to_val))
-                elif maintype_norm == "LRIG":
-                    allCards.append(db.lrigParser(tag_to_val))
-                elif maintype_norm == "RESONA":
-                    allCards.append(db.ressonaParser(tag_to_val))
-                elif maintype_norm == "ARTS":
-                    allCards.append(db.artParser(tag_to_val))
-                elif maintype_norm == "KEY":
-                    allCards.append(db.keyParser(tag_to_val))
-                else:
-                    print(f"Unknown maintype '{maintype}' for card: {tag_to_val.get('name', 'UNKNOWN')}")
-        return allCards
 
-if (__name__ == "__main__"):
-    l = db.createallCards()
-    import json
-    with open('cards.json', 'w', encoding="utf-8") as t:
-            t.write("[")
-            for card in l:
-                card:Card
-                t.write(str(jsonpickle.encode(card))+",")
-            t.write("]")
-   
-    
+def get_base_type(maintype: str) -> str:
+    """Normalize maintype to a clean base card type."""
+    if not maintype:
+        return ''
+    upper = maintype.upper().strip()
+    # Handle explicit assist type
+    if 'ASSIST' in upper:
+        return 'ASSIST'
+    # Take the part before the first | or -
+    first = re.split(r'[|]', upper)[0].strip()
+    known = {'LRIG', 'SIGNI', 'SPELL', 'PIECE', 'KEY', 'ARTS', 'RESONA'}
+    if first in known:
+        return first
+    # Fuzzy fallback
+    for k in known:
+        if k in upper:
+            return k
+    return first
+
+
+def get_lrig_type(maintype: str, subtype: str) -> str:
+    """Extract the LRIG type (Tama, Umr, Iona, etc.) for LRIG/ASSIST cards."""
+    base = get_base_type(maintype)
+    if base not in ('LRIG', 'ASSIST'):
+        return ''
+    if not subtype:
+        return ''
+    # Strip parenthetical suffixes like (KS), (DS), (SP04)
+    clean = re.sub(r'\s*\([^)]*\)\s*', ' ', subtype).strip()
+    # Strip [bracket] suffixes
+    clean = re.sub(r'\s*\[[^\]]*\]\s*', ' ', clean).strip()
+    # Strip " Limited" from end
+    clean = re.sub(r'\s+Limited\s*$', '', clean, flags=re.IGNORECASE).strip()
+    return clean
+
+
+def get_signi_class(maintype: str, subtype: str) -> str:
+    """Extract the SIGNI class (War Spirit: Armed, Nature Spirit: Cosmos, etc.)."""
+    base = get_base_type(maintype)
+    if base not in ('SIGNI', 'RESONA'):
+        return ''
+    if not subtype:
+        return ''
+    # Take everything before " - " (LRIG limitation suffix)
+    class_part = subtype.split(' - ')[0].strip()
+    # Strip trailing (DS), (KS), etc.
+    class_part = re.sub(r'\s*\([^)]*\)\s*$', '', class_part).strip()
+    # Strip [bracket] suffixes
+    class_part = re.sub(r'\s*\[[^\]]*\]\s*$', '', class_part).strip()
+    return class_part
+
+
+def parse_cards() -> list[dict]:
+    tree = ET.parse(XML_PATH)
+    cards_root = tree.getroot().find('cards')
+    if cards_root is None:
+        return []
+
+    items: list[dict] = []
+    seen_ids: set[str] = set()
+
+    for card in cards_root.findall('card'):
+        name = (card.findtext('name') or '').strip()
+        text = (card.findtext('text') or '').strip()
+
+        prop_node = card.find('prop')
+        prop: dict[str, str] = {}
+        if prop_node is not None:
+            for child in prop_node:
+                if child.text:
+                    prop[child.tag] = child.text.strip()
+
+        maintype = prop.get('maintype', '').strip()
+        raw_type = prop.get('type', '').strip()
+        subtype = prop.get('subtype', '').strip()
+        if not subtype and raw_type and '- ' in raw_type:
+            subtype = '- '.join(raw_type.split('- ')[1:]).strip()
+
+        base_type = get_base_type(maintype)
+        lrig_type = get_lrig_type(maintype, subtype)
+        signi_class = get_signi_class(maintype, subtype)
+
+        set_nodes = card.findall('set')
+        if not set_nodes:
+            set_nodes = [ET.Element('set')]
+
+        for index, set_node in enumerate(set_nodes):
+            set_code = (set_node.text or '').strip()
+            pic_url = (set_node.attrib.get('picURL') or '').strip()
+            file_name = pic_url.rsplit('/', 1)[-1] if pic_url else ''
+            card_code = file_name.rsplit('.', 1)[0] if file_name else f'card-{len(items)+1}'
+
+            unique_base = card_code.lower().strip() or f'card-{len(items)+1}'
+            unique_id = unique_base
+            dup_idx = 1
+            while unique_id in seen_ids:
+                dup_idx += 1
+                unique_id = f'{unique_base}-{dup_idx}'
+            seen_ids.add(unique_id)
+
+            slug = slugify(f'{name}-{card_code}')
+            if dup_idx > 1:
+                slug = f'{slug}-{dup_idx}'
+
+            item = {
+                'id': unique_id,
+                'slug': slug,
+                'name': name,
+                'setCode': set_code,
+                'cardCode': card_code,
+                'maintype': maintype,
+                'baseType': base_type,
+                'type': raw_type,
+                'subtype': subtype,
+                'lrigType': lrig_type,
+                'signiClass': signi_class,
+                'colors': parse_colors(prop.get('colors')),
+                'text': text,
+                'formats': parse_formats(prop),
+                'image': {
+                    'externalUrl': pic_url,
+                    'fileName': file_name,
+                },
+            }
+            items.append(item)
+
+            if index == 0 and not pic_url:
+                break
+
+    return items
+
+
+def main() -> None:
+    OUTPUT_PATH.parent.mkdir(parents=True, exist_ok=True)
+    cards = parse_cards()
+    OUTPUT_PATH.write_text(json.dumps(cards, ensure_ascii=False), encoding='utf-8')
+    print(f'Wrote {len(cards)} cards to {OUTPUT_PATH}')
+
+
+if __name__ == '__main__':
+    main()
